@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0F766E">
+<title>أحباب الغوالي</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:sans-serif;background:#F0F4F4;color:#14201F;height:100dvh}
+section{display:flex;flex-direction:column;height:100%}[hidden]{display:none!important}
+header{background:#0F766E;color:#fff;padding:12px;display:flex;gap:8px;align-items:center}header b{flex:1}
+input,button{font:inherit;padding:12px;border-radius:12px;border:1px solid #bbc;margin:4px}
+button{background:#0F766E;color:#fff;border:0}.link{background:none;color:#0F766E}
+.list{flex:1;overflow:auto;padding:8px}
+.row{display:block;width:100%;margin:4px 0;text-align:right;background:#fff;color:#14201F}
+.m{max-width:80%;width:fit-content;background:#fff;padding:8px 12px;border-radius:14px;margin:4px 0 4px auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.me{background:#0F766E;color:#fff;margin:4px auto 4px 0}
+.bar{display:flex;background:#fff;padding:6px}.bar input{flex:1;min-width:0}
+</style>
+</head>
+<body>
+<section id="auth">
+<header><b>أحباب الغوالي</b></header>
+<input id="name" placeholder="اسمك (للحساب الجديد)" maxlength="40">
+<input id="email" type="email" placeholder="البريد الإلكتروني">
+<input id="pass" type="password" placeholder="كلمة المرور (6 أحرف على الأقل)">
+<button id="login">دخول</button>
+<button id="signup">إنشاء حساب جديد</button>
+<button id="reset" class="link">نسيت كلمة المرور</button>
+</section>
+<section id="verify" hidden>
+<header><b>تأكيد البريد</b></header>
+<p style="padding:12px">أرسلنا رابطاً إلى بريدك. افتحه (وتفقد الرسائل غير المرغوبة) ثم اضغط الزر.</p>
+<button id="done">أكدت بريدي</button>
+<button id="resend" class="link">أعد إرسال الرابط</button>
+<button class="link out">خروج</button>
+</section>
+<section id="home" hidden>
+<header><b>المحادثات</b><button class="out">خروج</button></header>
+<div class="list" id="chats"></div>
+<button id="add">+ محادثة جديدة</button>
+</section>
+<section id="chat" hidden>
+<header><button id="back">رجوع</button><b id="title"></b></header>
+<div class="list" id="msgs"></div>
+<form class="bar" id="form"><input id="text" placeholder="اكتب رسالة" maxlength="1000" autocomplete="off"><button>إرسال</button></form>
+</section>
+<script type="module">
+const V='https://www.gstatic.com/firebasejs/10.12.2/';
+const {initializeApp}=await import(V+'firebase-app.js');
+const A=await import(V+'firebase-auth.js');
+const F=await import(V+'firebase-firestore.js');
+const app=initializeApp({
+  apiKey:"AIzaSyDAUdb2efSzXVXJf-XeKrUZDQ1LWoUXMRM",
+  authDomain:"ahbab-alghawali2027.firebaseapp.com",
+  projectId:"ahbab-alghawali2027",
+  storageBucket:"ahbab-alghawali2027.firebasestorage.app",
+  messagingSenderId:"1015694032593",
+  appId:"1:1015694032593:web:6cc346e92e4672d3308ff0"
+});
+const auth=A.getAuth(app), db=F.getFirestore(app);
+auth.languageCode='ar';
+const $=id=>document.getElementById(id);
+const show=id=>document.querySelectorAll('section').forEach(s=>s.hidden=s.id!==id);
+const fail=e=>alert('حدث خطأ: '+(e.code||e.message));
+let me, stopChats, stopMsgs, current;
+
+$('login').onclick=()=>A.signInWithEmailAndPassword(auth,$('email').value.trim(),$('pass').value).catch(fail);
+$('signup').onclick=async()=>{
+  const name=$('name').value.trim();
+  if(!name) return alert('اكتب اسمك');
+  try{
+    const c=await A.createUserWithEmailAndPassword(auth,$('email').value.trim(),$('pass').value);
+    await A.updateProfile(c.user,{displayName:name});
+    await A.sendEmailVerification(c.user);
+  }catch(e){fail(e)}
+};
+$('reset').onclick=()=>A.sendPasswordResetEmail(auth,$('email').value.trim()).then(()=>alert('تفقد بريدك'),fail);
+$('resend').onclick=()=>A.sendEmailVerification(auth.currentUser).then(()=>alert('تم الإرسال'),fail);
+$('done').onclick=async()=>{
+  await auth.currentUser.reload();
+  if(!auth.currentUser.emailVerified) return alert('لم يتم التأكيد بعد');
+  await auth.currentUser.getIdToken(true);
+  enter(auth.currentUser);
+};
+document.querySelectorAll('.out').forEach(b=>b.onclick=()=>A.signOut(auth));
+
+A.onAuthStateChanged(auth,u=>{
+  stopChats?.(); stopMsgs?.(); $('chats').textContent=''; $('msgs').textContent='';
+  if(!u) return show('auth');
+  if(!u.emailVerified) return show('verify');
+  enter(u);
+});
+
+async function enter(u){
+  me=u; show('home');
+  const name=(u.displayName||$('name').value.trim()||'مستخدم').slice(0,40);
+  try{await F.setDoc(F.doc(db,'emails',u.email),{uid:u.uid,name})}catch(e){fail(e)}
+  stopChats?.();
+  stopChats=F.onSnapshot(F.query(F.collection(db,'chats'),F.where('members','array-contains',u.uid)),s=>{
+    $('chats').textContent='';
+    s.docs.forEach(d=>{
+      const c=d.data(), other=c.members.find(x=>x!==u.uid)||u.uid;
+      const b=document.createElement('button');
+      b.className='row'; b.textContent=c.names[other];
+      b.onclick=()=>open(d.id,c.names[other]);
+      $('chats').append(b);
+    });
+  },fail);
+}
+
+$('add').onclick=async()=>{
+  const email=prompt('بريد صديقك:')?.trim().toLowerCase();
+  if(!email||email===me.email) return;
+  try{
+    const s=await F.getDoc(F.doc(db,'emails',email));
+    if(!s.exists()) return alert('لا يوجد حساب مؤكد بهذا البريد');
+    const f=s.data(), members=[me.uid,f.uid].sort(), id=members.join('_');
+    await F.setDoc(F.doc(db,'chats',id),{members,names:{[me.uid]:me.displayName||'مستخدم',[f.uid]:f.name}});
+    open(id,f.name);
+  }catch(e){fail(e)}
+};
+
+function open(id,title){
+  current=id; $('title').textContent=title; $('msgs').textContent=''; show('chat');
+  stopMsgs?.();
+  stopMsgs=F.onSnapshot(F.query(F.collection(db,'chats',id,'messages'),F.orderBy('at'),F.limitToLast(100)),s=>{
+    $('msgs').textContent='';
+    s.docs.forEach(d=>{
+      const m=d.data(), p=document.createElement('div');
+      p.className='m'+(m.from===me.uid?' me':''); p.textContent=m.text;
+      $('msgs').append(p);
+    });
+    $('msgs').scrollTop=$('msgs').scrollHeight;
+  },fail);
+}
+$('back').onclick=()=>{stopMsgs?.(); show('home')};
+$('form').onsubmit=e=>{
+  e.preventDefault();
+  const text=$('text').value.trim();
+  if(!text) return;
+  $('text').value='';
+  F.addDoc(F.collection(db,'chats',current,'messages'),{from:me.uid,text,at:F.serverTimestamp()}).catch(fail);
+};
+</script>
+</body>
+</html>
